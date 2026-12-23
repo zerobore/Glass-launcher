@@ -1,0 +1,10 @@
+<resources>
+    <style name="GlassTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:statusBarColor">#ff101932</item>
+        <item name="android:navigationBarColor">#ff101932</item>
+        <item name="android:colorAccent">#98f9e0</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>
