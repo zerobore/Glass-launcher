@@ -47,20 +47,75 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-      - name: Verify signature and ABI independence
+      - name: Verify APK integrity, Android 11 signature and ABI independence
         shell: bash
         run: |
           apk=app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$apk"
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          "$tools/apksigner" verify "$apk"
+          "$tools/apksigner" verify --verbose --min-sdk-version 30 --max-sdk-version 30 "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='com.zerobore.glass27'" "$RUNNER_TEMP/badging.txt"
+          unzip -tq "$apk"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files.txt"
           if grep -E '(^lib/|\.so$)' "$RUNNER_TEMP/apk-files.txt"; then
             echo 'Unexpected native library in Java-only APK' >&2
             exit 1
           fi
           cp "$apk" Glass27-debug.apk
+          sha256sum Glass27-debug.apk > Glass27-debug.apk.sha256
+          echo '### Download verification' >> "$GITHUB_STEP_SUMMARY"
+          stat -c '%s bytes' Glass27-debug.apk >> "$GITHUB_STEP_SUMMARY"
+          echo '' >> "$GITHUB_STEP_SUMMARY"
+          cat Glass27-debug.apk.sha256 >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:
           name: Glass27-debug
-          path: Glass27-debug.apk
+          path: |
+            Glass27-debug.apk
+            Glass27-debug.apk.sha256
           if-no-files-found: error
           retention-days: 30
+
+  android11:
+    name: Android 11 install test
+    needs: debug
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: Glass27-debug
+      - name: Verify downloaded artifact
+        run: sha256sum -c Glass27-debug.apk.sha256
+      - name: Prepare Android 11 emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-30;google_apis;x86_64'
+          "$tools/sdkmanager" 'emulator' 'platform-tools' "$image"
+          echo no | "$tools/avdmanager" create avd -n glass30 -k "$image" --force
+      - name: Boot emulator and install exact artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd glass30 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          if ! timeout 360 bash -c 'until adb -e shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'; then
+            tail -n 60 emulator.log
+            echo 'Emulator did not boot. APK installation was not tested.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo '### Android 11 x86_64 emulator (not MIUI)' >> "$GITHUB_STEP_SUMMARY"
+          if ! adb -e install --no-streaming Glass27-debug.apk > install.log 2>&1; then
+            cat install.log | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          cat install.log | tee -a "$GITHUB_STEP_SUMMARY"
+          adb -e shell pm path com.zerobore.glass27 | grep '^package:'
+          echo 'Confirmed installed: com.zerobore.glass27' >> "$GITHUB_STEP_SUMMARY"
