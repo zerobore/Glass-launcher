@@ -1,0 +1,45 @@
+name: Glass 27 APK
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Assemble debug APK
+        run: gradle --no-daemon :app:assembleDebug --stacktrace
+      - name: Verify signature and ABI independence
+        shell: bash
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files.txt"
+          if grep -E '(^lib/|\.so$)' "$RUNNER_TEMP/apk-files.txt"; then
+            echo 'Unexpected native library in Java-only APK' >&2
+            exit 1
+          fi
+          cp "$apk" Glass27-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glass27-debug
+          path: Glass27-debug.apk
+          if-no-files-found: error
+          retention-days: 30
